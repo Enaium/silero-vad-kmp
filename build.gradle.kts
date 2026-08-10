@@ -131,6 +131,18 @@ kotlin.targets.withType<KotlinNativeTarget>().configureEach {
                         }
                     }
                 }
+                // The linker looks for the unversioned name
+                // (libonnxruntime.dylib / libonnxruntime.so), which the
+                // published jars only carry as versioned/SONAME files.
+                val linkerName = when (targetName) {
+                    "macosArm64", "macosX64" -> "libonnxruntime.dylib"
+                    "linuxX64" -> "libonnxruntime.so"
+                    "mingwX64" -> "onnxruntime.dll"
+                    else -> null
+                }
+                if (linkerName != null && linkerName != runtimeFile) {
+                    File(libDir, runtimeFile).copyTo(File(libDir, linkerName), overwrite = true)
+                }
             }
         }
 

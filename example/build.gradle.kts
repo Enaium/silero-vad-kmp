@@ -115,6 +115,12 @@ kotlin.targets.withType<KotlinNativeTarget>().configureEach {
                     }
                 }
             }
+            // The linker looks for the unversioned name, which the published
+            // jar only carries versioned.
+            File(libDir, runtimeFile.getValue(targetName)).copyTo(
+                File(libDir, "libonnxruntime.dylib"),
+                overwrite = true
+            )
         }
     }
 

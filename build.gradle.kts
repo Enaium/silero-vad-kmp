@@ -2,6 +2,7 @@ import java.io.File
 import java.util.zip.ZipFile
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBinary
 import org.jetbrains.kotlin.gradle.tasks.KotlinNativeLink
 
 plugins {
@@ -110,27 +111,50 @@ kotlin.targets.withType<KotlinNativeTarget>().configureEach {
         else -> null
     }
     if (runtimeFile != null) {
-        val capitalized = targetName.replaceFirstChar { it.uppercase() }
-        val linkTask = tasks.named<KotlinNativeLink>("linkDebugTest$capitalized")
-        tasks.register("copyRuntimeLib_$targetName") {
-            description = ""
+        val libDir = layout.buildDirectory.dir("onnxruntime-lib-$targetName").get().asFile
+        val extractTask = tasks.register("extractRuntimeLib_$targetName") {
             group = "onnxruntime"
-            dependsOn(linkTask)
-            outputs.upToDateWhen { false }
+            description = "Extracts the $targetName libonnxruntime from the published artifact."
+            outputs.dir(libDir)
             doLast {
+                libDir.mkdirs()
                 val libJar = configurations.detachedConfiguration(
                     dependencies.create(nativeRuntimeLib.getValue(targetName).get().toString())
                 ).resolve().single()
-                val dest = File(linkTask.get().outputFile.get().parentFile, runtimeFile)
-                dest.delete()
                 ZipFile(libJar).use { zip ->
                     val entry = zip.entries().asSequence().first {
                         !it.isDirectory && it.name.endsWith("/$runtimeFile")
                     }
                     zip.getInputStream(entry).use { input ->
-                        dest.outputStream().use { output -> input.copyTo(output) }
+                        File(libDir, runtimeFile).outputStream().use { output ->
+                            input.copyTo(output)
+                        }
                     }
                 }
+            }
+        }
+
+        // The onnxruntime-kmp klib embeds the publisher's (nonexistent on
+        // consumer machines) link path, so point the linker at our extracted
+        // copy explicitly.
+        binaries.withType<NativeBinary>().configureEach {
+            linkerOpts("-L${libDir.absolutePath}", "-lonnxruntime")
+            linkTaskProvider.get().dependsOn(extractTask)
+        }
+
+        // Copy the shared library next to the test binary, where the klib's
+        // embedded @loader_path / $ORIGIN rpath finds it at run time.
+        val capitalized = targetName.replaceFirstChar { it.uppercase() }
+        val linkTask = tasks.named<KotlinNativeLink>("linkDebugTest$capitalized")
+        tasks.register("copyRuntimeLib_$targetName") {
+            group = "onnxruntime"
+            description = "Copies libonnxruntime next to the $targetName test binary."
+            dependsOn(linkTask, extractTask)
+            outputs.upToDateWhen { false }
+            doLast {
+                val dest = File(linkTask.get().outputFile.get().parentFile, runtimeFile)
+                dest.delete()
+                File(libDir, runtimeFile).copyTo(dest)
             }
         }
         tasks.configureEach {
@@ -154,7 +178,7 @@ mavenPublishing {
     }
 
     coordinates(
-        groupId = "cn.enaium.silero-vad",
+        groupId = "cn.enaium",
         artifactId = "silero-vad-kmp",
         version = "1.0.0"
     )

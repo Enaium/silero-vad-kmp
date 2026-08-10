@@ -57,10 +57,14 @@ jobs:
           head -c 16 "$RUNNER_TEMP/signing-key.gpg" | od -c | head -2
 
       - name: Publish onnxruntime-kmp (native fix) to Maven Local
-        run: |
+        run: >
           git clone --depth 1 https://github.com/Enaium/onnxruntime-kmp.git "$RUNNER_TEMP/onnxruntime-kmp"
-          cd "$RUNNER_TEMP/onnxruntime-kmp"
-          ./gradlew --no-daemon --stacktrace :onnxruntime-kmp:publishToMavenLocal
+          && cd "$RUNNER_TEMP/onnxruntime-kmp"
+          && ./gradlew --no-daemon --stacktrace
+          -Psigning.keyId="${{ secrets.SIGNING_KEY_ID }}"
+          -Psigning.secretKeyRingFile="${{ runner.temp }}/signing-key.gpg"
+          -Psigning.password="${{ secrets.SIGNING_PASSWORD }}"
+          :onnxruntime-kmp:publishToMavenLocal
 
       - name: Publish metadata, jvm, android and Apple target klibs
         run: >
@@ -103,10 +107,14 @@ jobs:
           head -c 16 "$RUNNER_TEMP/signing-key.gpg" | od -c | head -2
 
       - name: Publish onnxruntime-kmp (native fix) to Maven Local
-        run: |
+        run: >
           git clone --depth 1 https://github.com/Enaium/onnxruntime-kmp.git "$RUNNER_TEMP/onnxruntime-kmp"
-          cd "$RUNNER_TEMP/onnxruntime-kmp"
-          ./gradlew --no-daemon --stacktrace :onnxruntime-kmp:publishToMavenLocal
+          && cd "$RUNNER_TEMP/onnxruntime-kmp"
+          && ./gradlew --no-daemon --stacktrace
+          -Psigning.keyId="${{ secrets.SIGNING_KEY_ID }}"
+          -Psigning.secretKeyRingFile="${{ runner.temp }}/signing-key.gpg"
+          -Psigning.password="${{ secrets.SIGNING_PASSWORD }}"
+          :onnxruntime-kmp:publishToMavenLocal
 
       - name: Publish linuxX64/mingwX64 klibs
         run: >

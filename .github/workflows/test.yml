@@ -1,0 +1,141 @@
+name: Test
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+# Builds and tests each platform on the runner that can build it:
+#
+#   macOS ARM64    -> publish all klibs to Maven Local, JVM + macosArm64
+#                     native tests, macosX64 klib compile
+#   Linux x64      -> publish all klibs to Maven Local, JVM + linuxX64 native
+#                     tests, mingwX64 klib compile, Android compile
+#   Windows x64    -> publish all klibs to Maven Local, JVM tests, mingwX64
+#                     klib compile
+#
+# The silero-vad-kmp native binding depends on onnxruntime-kmp, whose Maven
+# Central 1.0.0 predates the native tensor-buffer fix (use-after-free), so
+# every job first publishes the fixed onnxruntime-kmp to Maven Local.
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-macos:
+    name: Test macOS ARM64
+    runs-on: macos-14
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Configure JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Publish onnxruntime-kmp (native fix) to Maven Local
+        run: |
+          git clone --depth 1 https://github.com/Enaium/onnxruntime-kmp.git "$RUNNER_TEMP/onnxruntime-kmp"
+          cd "$RUNNER_TEMP/onnxruntime-kmp"
+          ./gradlew --no-daemon --stacktrace :onnxruntime-kmp:publishToMavenLocal
+
+      - name: Publish all platforms to Maven Local
+        run: ./gradlew --no-daemon --stacktrace publishToMavenLocal
+
+      - name: Run JVM tests
+        run: ./gradlew --no-daemon jvmTest
+
+      - name: Run native tests (macosArm64)
+        run: ./gradlew --no-daemon macosArm64Test
+
+      - name: Compile macosX64 klib
+        run: ./gradlew --no-daemon compileKotlinMacosX64
+
+  test-linux:
+    name: Test Linux x64 + Android
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Configure JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Publish onnxruntime-kmp (native fix) to Maven Local
+        run: |
+          git clone --depth 1 https://github.com/Enaium/onnxruntime-kmp.git "$RUNNER_TEMP/onnxruntime-kmp"
+          cd "$RUNNER_TEMP/onnxruntime-kmp"
+          ./gradlew --no-daemon --stacktrace :onnxruntime-kmp:publishToMavenLocal
+
+      - name: Publish all platforms to Maven Local
+        run: ./gradlew --no-daemon --stacktrace publishToMavenLocal
+
+      - name: Run JVM tests
+        run: ./gradlew --no-daemon jvmTest
+
+      - name: Run native tests (linuxX64)
+        run: ./gradlew --no-daemon linuxX64Test
+
+      - name: Compile mingwX64 klib
+        run: ./gradlew --no-daemon compileKotlinMingwX64
+
+      - name: Compile Android (library + example)
+        run: ./gradlew --no-daemon compileAndroidMain :example:compileAndroidMain
+
+  test-windows:
+    name: Test Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Configure JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install MinGW
+        shell: pwsh
+        run: |
+          choco install mingw -y --no-progress
+          echo "C:\ProgramData\chocolatey\lib\mingw\tools\install\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Publish onnxruntime-kmp (native fix) to Maven Local
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/Enaium/onnxruntime-kmp.git "$env:RUNNER_TEMP/onnxruntime-kmp"
+          Set-Location "$env:RUNNER_TEMP/onnxruntime-kmp"
+          ./gradlew --no-daemon --stacktrace :onnxruntime-kmp:publishToMavenLocal
+
+      - name: Publish all platforms to Maven Local
+        shell: cmd
+        run: ./gradlew --no-daemon --stacktrace publishToMavenLocal
+
+      - name: Run JVM tests
+        run: ./gradlew --no-daemon jvmTest
+
+      - name: Compile mingwX64 klib
+        run: ./gradlew --no-daemon compileKotlinMingwX64

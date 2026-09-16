@@ -77,6 +77,16 @@ jobs:
       - name: Compile macosX64 klib
         run: ./gradlew --no-daemon compileKotlinMacosX64
 
+      - name: Build the waveform example
+        # The example needs audio devices at runtime, which the runners do not
+        # have, so only the compile and link steps are validated here: the JVM
+        # classes plus the full native executable (which is what proves the
+        # entry point and the libonnxruntime linkage).
+        run: >
+          ./gradlew --no-daemon
+          :examples:waveform:compileKotlinJvm
+          :examples:waveform:linkDebugExecutableMacosArm64
+
   test-linux:
     name: Test Linux x64 + Android
     runs-on: ubuntu-latest
@@ -128,8 +138,21 @@ jobs:
       - name: Compile mingwX64 klib
         run: ./gradlew --no-daemon compileKotlinMingwX64
 
-      - name: Compile Android (library + example)
-        run: ./gradlew --no-daemon compileAndroidMain :example:compileAndroidMain
+      - name: Compile Android (library + basic example)
+        run: ./gradlew --no-daemon compileAndroidMain :examples:basic:compileAndroidMain
+
+      - name: Assemble the waveform example APK
+        # The example needs audio devices at runtime, which the runners do not
+        # have, so only assembling is validated here: the Android target of the
+        # KMP module, the SDL activity and the packaged per-ABI JNI libraries.
+        run: ./gradlew --no-daemon :examples:waveform:android:assembleDebug
+
+      - name: Compile the waveform example (linuxX64 + mingwX64)
+        # The other two native targets of the example cross-compile from Linux.
+        run: >
+          ./gradlew --no-daemon
+          :examples:waveform:compileKotlinLinuxX64
+          :examples:waveform:compileKotlinMingwX64
 
   test-windows:
     name: Test Windows x64

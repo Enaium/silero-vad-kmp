@@ -8,6 +8,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinNativeLink
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.kmp.library)
+    alias(libs.plugins.android.application) apply false
     alias(libs.plugins.maven.publish)
     alias(libs.plugins.kembeddable)
 }

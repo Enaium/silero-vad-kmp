@@ -1,0 +1,9 @@
+<resources>
+    <!-- SDL owns the whole window, so the theme only keeps the system bars
+         transparent; SDLActivity hides them once the window is fullscreen. -->
+    <style name="AppTheme" parent="android:Theme.NoTitleBar">
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

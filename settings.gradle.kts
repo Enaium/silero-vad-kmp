@@ -12,11 +12,12 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        mavenLocal()
         maven("https://repo.maven.rtast.cn/releases")
     }
 }
 
 rootProject.name = "silero-vad-kmp"
 
-include(":example")
+include(":examples:basic")
+include(":examples:waveform")
+include(":examples:waveform:android")

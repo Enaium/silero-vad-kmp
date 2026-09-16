@@ -1,5 +1,7 @@
 # silero-vad-kmp
 
+![](https://img.cdn1.vip/i/6aaa8d9c4b7f4_1789562268.webp)
+
 [Silero VAD](https://github.com/snakers4/silero-vad) (Voice Activity Detector) for Kotlin Multiplatform, powered by [onnxruntime-kmp](https://github.com/Enaium/onnxruntime-kmp). The ONNX model is embedded into the library with the [cn.rtast.kembeddable](https://github.com/RTAkland/KEmbeddableResources) Gradle plugin.
 
 | Platform | Backend |
@@ -85,15 +87,86 @@ vad.close()
 - The constructor feeds one frame at a time; the model keeps its internal state.
 - `reset()` clears the internal state (call before a new utterance/stream).
 
-## Example
+## Examples
 
-The `example` module shares a [Compose Multiplatform](https://www.jetbrains.com/compose-multiplatform/) UI;
+### `examples/basic` — Compose Multiplatform UI
+
+The `examples/basic` module shares a [Compose Multiplatform](https://www.jetbrains.com/compose-multiplatform/) UI;
 only the microphone reader differs per platform:
 
-- **JVM desktop** — `javax.sound` `TargetDataLine`: run with `./gradlew :example:run`.
-- **Android** — `AudioRecord`: host the `example` AAR in an app (contains the `MainActivity`).
-- **macOS native** — `AVFAudio` `AVAudioEngine`: run with `./gradlew :example:runDebugExecutableMacosArm64`
+- **JVM desktop** — `javax.sound` `TargetDataLine`: run with `./gradlew :examples:basic:run`.
+- **Android** — `AudioRecord`: host the `examples/basic` AAR in an app (contains the `MainActivity`).
+- **macOS native** — `AVFAudio` `AVAudioEngine`: run with `./gradlew :examples:basic:runDebugExecutableMacosArm64`
   (console output; the shared Compose UI is JVM-only, so the native example is a CLI app).
+
+### `examples/waveform` — ImGui/ImPlot waveform viewer
+
+`examples/waveform` records the microphone and draws the raw signal and the
+VAD-gated signal side by side with [Dear ImGui](https://github.com/ocornut/imgui)
+and [ImPlot](https://github.com/epezent/implot):
+
+```bash
+# JVM
+./gradlew :examples:waveform:jvmRun
+./gradlew :examples:waveform:jvmRun --args="--frames 300"   # exit after 300 frames
+
+# Native executable (macosArm64 shown; macosX64, linuxX64 and mingwX64 build the same way)
+./gradlew :examples:waveform:runDebugExecutableMacosArm64
+SILERO_VAD_KMP_FRAMES=300 ./examples/waveform/build/bin/linuxX64/releaseExecutable/waveform.kexe
+```
+
+The controls at the top are the transport and the settings `SileroVad` is
+constructed with:
+
+- **Record** opens the capture device, clears the plots and resets the model;
+  the same button turns into **Pause** and closes the device again, which
+  releases the microphone. What was recorded stays on screen, so it can still
+  be listened to.
+- **Play** plays the window the output plot shows - the current window length
+  of the gated signal - through the default playback device.
+- **threshold** (0.1 - 0.9), **rate** (8 kHz / 16 kHz), **min speech** and
+  **min silence** (50 - 500 ms) are the model parameters, so changing one
+  rebuilds the model; **window** (100 ms - 10 s) sets how much of the
+  recording the plots show and how much **Play** plays.
+
+Both plots share one auto-scaled amplitude axis, so the detector's effect is
+directly visible: the output plot is the raw signal while the model reports
+speech and 0 everywhere else - silence is filled with zeros instead of a copy
+of the input. The readouts name the capture device, the model frame size
+(512 samples / 32 ms at 16 kHz), how much of the recording was speech and the
+peak level of each signal in dBFS.
+
+The example builds for the desktop targets the library publishes (`jvm`,
+`macosArm64`, `macosX64`, `linuxX64`, `mingwX64`) and for Android:
+
+```bash
+./gradlew :examples:waveform:android:assembleDebug
+adb install -r examples/waveform/android/build/outputs/apk/debug/android-debug.apk
+```
+
+On Android everything runs through the JVM APIs of the dependencies - imgui-kmp
+and sdl-kmp ship their per-ABI JNI libraries in their AARs, audio-io-kmp uses
+`AudioRecord`/`AudioTrack`, silero-vad-kmp uses `onnxruntime-android` - so the
+APK needs no NDK build. The activity extends SDL's own `SDLActivity` (from
+sdl-kmp's `sdl-kmp-android-jvm` AAR), returns `"sdl_jni"` from
+`getLibraries()` - the one shared object that carries SDL3, the JNI bridge and
+SDL's Android Java layer - and replaces the entry point SDL would call in a
+native `SDL_main` with the shared Kotlin `runWaveformExample()`, which leaves
+SDL's surface, input and lifecycle handling in place. The example runs in
+sensor landscape, hides the system bars, and scales the whole UI - font, style
+and fixed sizes - by the display density (`dpiScale=3.0` on a 480 dpi phone), so
+the controls are touch sized; the APK ships `arm64-v8a` and `x86_64`
+(`defaultConfig.ndk.abiFilters`, each ABI costs ~55 MB of JNI libraries).
+
+> **macOS + JVM:** SDL has to own the first thread, so an IDE run configuration needs
+> `-XstartOnFirstThread --enable-native-access=ALL-UNNAMED` in its VM options. `:examples:waveform:jvmRun`
+> and the native executables already run on the first thread; without the flag SDL cannot open a window and
+> the example fails with that message instead of rendering invisibly.
+
+Capture and playback go through [audio-io-kmp](https://github.com/Enaium/audio-io-kmp)
+(`JavaSound` on the JVM, `Core Audio` / `ALSA` / `WASAPI` natively, `AudioRecord`/`AudioTrack` on Android)
+and the UI is rendered through the SDL3 backends published by
+[imgui-kmp](https://github.com/Enaium/imgui-kmp).
 
 ## Building
 
@@ -101,8 +174,9 @@ only the microphone reader differs per platform:
 ./gradlew publishToMavenLocal        # requires onnxruntime-kmp 1.0.0 in ~/.m2
 ./gradlew jvmTest                    # JVM tests (embedded model over a 60 s test WAV)
 ./gradlew macosArm64Test             # native test (copies libonnxruntime next to the binary)
-./gradlew :example:run               # JVM desktop example
-./gradlew :example:runDebugExecutableMacosArm64   # macOS native example (AVAudioEngine)
+./gradlew :examples:basic:run               # JVM desktop example
+./gradlew :examples:basic:runDebugExecutableMacosArm64   # macOS native example (AVAudioEngine)
+./gradlew :examples:waveform:jvmRun         # JVM waveform example
 ```
 
 ## License

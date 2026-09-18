@@ -77,4 +77,19 @@ class WaveformScope(val capacity: Int) {
         }
         return peak
     }
+
+    /**
+     * Replaces the newest `min(values.size, size)` samples with the tail of
+     * [values], which is what lets a gate reopen for audio that was already
+     * written as silence. Samples that were never written are left alone.
+     */
+    fun overwriteLatest(values: FloatArray) {
+        val count = minOf(values.size, size)
+        var index = writeIndex - count
+        if (index < 0) index += capacity
+        for (i in 0 until count) {
+            samples[index] = values[values.size - count + i]
+            if (++index == capacity) index = 0
+        }
+    }
 }

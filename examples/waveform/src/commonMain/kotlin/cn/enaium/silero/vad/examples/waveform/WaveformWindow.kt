@@ -44,6 +44,9 @@ internal const val MAX_WINDOW_MILLIS = 10_000
 /** Window the example starts with, in milliseconds. */
 internal const val DEFAULT_WINDOW_MILLIS = 1_000
 
+/** Longest onset compensation the dropdown offers, in milliseconds. */
+internal const val MAX_COMPENSATION_MILLIS = 1_000
+
 /** Thresholds the dropdown offers, in the `0..1` range the model reports. */
 private val THRESHOLDS = floatArrayOf(0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f)
 
@@ -51,8 +54,14 @@ private val THRESHOLDS = floatArrayOf(0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 
 private val WINDOW_MILLIS =
     intArrayOf(SHORTEST_WINDOW_MILLIS, 250, 500, 1_000, 2_000, 5_000, MAX_WINDOW_MILLIS)
 
-/** Speech and silence durations the model can be tuned with, in milliseconds. */
-private val DURATION_MILLIS = intArrayOf(50, 100, 250, 500)
+/** Onset compensations the dropdown offers, in milliseconds; 0 is off. */
+private val COMPENSATION_MILLIS = intArrayOf(0, 50, 100, 250, 500, MAX_COMPENSATION_MILLIS)
+
+/** Speech the model can be asked for before it reports speech, in milliseconds. */
+private val MIN_SPEECH_MILLIS = intArrayOf(0, 50, 100, 250, 500)
+
+/** Silences the model keeps reporting speech for, in milliseconds. */
+private val MIN_SILENCE_MILLIS = intArrayOf(50, 100, 250, 500)
 
 /**
  * The example UI: the raw capture and the gated output drawn as two ImPlot
@@ -84,10 +93,13 @@ class WaveformWindow(private val pipeline: VadPipeline, private val dpiScale: Fl
     private val sampleRateIndex = IntArray(1) { SampleRate.entries.indexOf(pipeline.sampleRate).coerceAtLeast(0) }
 
     private val minSpeechIndex =
-        IntArray(1) { DURATION_MILLIS.indexOfFirst { it == pipeline.minSpeechDurationMs }.coerceAtLeast(0) }
+        IntArray(1) { MIN_SPEECH_MILLIS.indexOfFirst { it == pipeline.minSpeechDurationMs }.coerceAtLeast(0) }
 
     private val minSilenceIndex =
-        IntArray(1) { DURATION_MILLIS.indexOfFirst { it == pipeline.minSilenceDurationMs }.coerceAtLeast(0) }
+        IntArray(1) { MIN_SILENCE_MILLIS.indexOfFirst { it == pipeline.minSilenceDurationMs }.coerceAtLeast(0) }
+
+    private val compensationIndex =
+        IntArray(1) { COMPENSATION_MILLIS.indexOfFirst { it == pipeline.compensationMillis }.coerceAtLeast(0) }
 
     private var windowMillis = WINDOW_MILLIS[windowIndex[0]]
 
@@ -197,14 +209,20 @@ class WaveformWindow(private val pipeline: VadPipeline, private val dpiScale: Fl
         }
 
         place("min speech", 120f) {
-            if (ImGui.combo("##minSpeech", minSpeechIndex, DURATION_LABELS)) {
-                pipeline.minSpeechDurationMs = DURATION_MILLIS[minSpeechIndex[0]]
+            if (ImGui.combo("##minSpeech", minSpeechIndex, MIN_SPEECH_LABELS)) {
+                pipeline.minSpeechDurationMs = MIN_SPEECH_MILLIS[minSpeechIndex[0]]
             }
         }
 
         place("min silence", 120f) {
-            if (ImGui.combo("##minSilence", minSilenceIndex, DURATION_LABELS)) {
-                pipeline.minSilenceDurationMs = DURATION_MILLIS[minSilenceIndex[0]]
+            if (ImGui.combo("##minSilence", minSilenceIndex, MIN_SILENCE_LABELS)) {
+                pipeline.minSilenceDurationMs = MIN_SILENCE_MILLIS[minSilenceIndex[0]]
+            }
+        }
+
+        place("compensation", 120f) {
+            if (ImGui.combo("##compensation", compensationIndex, COMPENSATION_LABELS)) {
+                pipeline.compensationMillis = COMPENSATION_MILLIS[compensationIndex[0]]
             }
         }
     }
@@ -351,12 +369,18 @@ class WaveformWindow(private val pipeline: VadPipeline, private val dpiScale: Fl
 
         val WINDOW_LABELS = Array(WINDOW_MILLIS.size) { durationLabel(WINDOW_MILLIS[it]) }
 
-        val DURATION_LABELS = Array(DURATION_MILLIS.size) { durationLabel(DURATION_MILLIS[it]) }
+        val MIN_SPEECH_LABELS = Array(MIN_SPEECH_MILLIS.size) { durationLabel(MIN_SPEECH_MILLIS[it]) }
+
+        val MIN_SILENCE_LABELS = Array(MIN_SILENCE_MILLIS.size) { durationLabel(MIN_SILENCE_MILLIS[it]) }
+
+        val COMPENSATION_LABELS = Array(COMPENSATION_MILLIS.size) {
+            if (COMPENSATION_MILLIS[it] == 0) "off" else durationLabel(COMPENSATION_MILLIS[it])
+        }
 
         val SAMPLE_RATE_LABELS = Array(SampleRate.entries.size) { "${SampleRate.entries[it].value} Hz" }
 
         private fun durationLabel(millis: Int): String =
-            if (millis % 1000 == 0) "${millis / 1000} s" else "$millis ms"
+            if (millis >= 1000 && millis % 1000 == 0) "${millis / 1000} s" else "$millis ms"
     }
 }
 

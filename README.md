@@ -124,10 +124,18 @@ constructed with:
   be listened to.
 - **Play** plays the window the output plot shows - the current window length
   of the gated signal - through the default playback device.
-- **threshold** (0.1 - 0.9), **rate** (8 kHz / 16 kHz), **min speech** and
-  **min silence** (50 - 500 ms) are the model parameters, so changing one
-  rebuilds the model; **window** (100 ms - 10 s) sets how much of the
-  recording the plots show and how much **Play** plays.
+- **threshold** (0.1 - 0.9), **rate** (8 kHz / 16 kHz), **min speech** (0 - 500 ms)
+  and **min silence** (50 - 500 ms) are the model parameters, so changing one
+  rebuilds the model - `min speech` at `0 ms` reports speech on the first frame
+  above the threshold instead of waiting for that much of it; **window**
+  (100 ms - 10 s) sets how much of the recording the plots show and how much
+  **Play** plays.
+- **compensation** (`off` - 1 s) replays the audio that was written as silence
+  into the gated output when the gate opens: the model only reports speech
+  after `min speech` of it, so the onset of an utterance is already gated off by
+  then. With `250 ms` the 250 ms of raw audio that precede every detected
+  onset are copied over that silence, which brings the start of the utterance
+  back (the plot stays aligned, the frames are overwritten where they are).
 
 Both plots share one auto-scaled amplitude axis, so the detector's effect is
 directly visible: the output plot is the raw signal while the model reports

@@ -57,7 +57,9 @@ private const val DEFAULT_MIN_SILENCE_MS = 100
  * detector and publishes both signals into [inputScope] / [outputScope].
  *
  * The gated signal is the raw frame while the model reports speech and silence
- * otherwise, so the second plot shows exactly what is being played back.
+ * otherwise, so the second plot shows exactly what is being played back;
+ * [compensationMillis] additionally replays the audio that was already written
+ * as silence when the gate opens, which recovers the onset of an utterance.
  *
  * Capture and playback are driven from the render loop ([pump]) instead of
  * background threads: pulling with non-blocking reads and writes keeps the
@@ -106,6 +108,24 @@ class VadPipeline(initialSampleRate: SampleRate = SampleRate.SAMPLE_RATE_16K) : 
             if (field == value) return
             field = value
             rebuildModel()
+        }
+
+    /**
+     * Audio before the gate opens that is replayed into the gated output, in
+     * milliseconds, or 0 to switch the compensation off.
+     *
+     * Silero needs [minSpeechDurationMs] of speech before it reports any, so
+     * those frames are already written as silence by the time the gate opens
+     * and the onset of an utterance is cut off. With a compensation of `n` ms
+     * the raw audio of the `n` ms that precede the first speech frame is copied
+     * over the silence instead.
+     */
+    var compensationMillis: Int = 0
+        set(value) {
+            val clamped = value.coerceIn(0, MAX_COMPENSATION_MILLIS)
+            if (field == clamped) return
+            field = clamped
+            backfill = FloatArray(windowSamples(clamped, sampleRate))
         }
 
     /** Samples one model frame holds: 512 at 16 kHz, 256 at 8 kHz. */
@@ -173,6 +193,15 @@ class VadPipeline(initialSampleRate: SampleRate = SampleRate.SAMPLE_RATE_16K) : 
     /** One frame of silence, the stand-in for everything the model does not call speech. */
     private var silence: FloatArray = FloatArray(frameSize)
 
+    /** Raw audio of the last [MAX_COMPENSATION_MILLIS], for the compensation. */
+    private var preRoll: WaveformScope = WaveformScope(windowSamples(MAX_COMPENSATION_MILLIS, initialSampleRate))
+
+    /** Scratch for one compensation window. */
+    private var backfill: FloatArray = FloatArray(0)
+
+    /** The decision of the previous frame, so a gate opening can be spotted. */
+    private var speechWasOn = false
+
     // Carry-over for the partial frame between two reads; always shorter than
     // one model frame.
     private var carry: FloatArray = FloatArray(frameSize)
@@ -206,6 +235,8 @@ class VadPipeline(initialSampleRate: SampleRate = SampleRate.SAMPLE_RATE_16K) : 
         retryCountdown = 0
         inputScope.clear()
         outputScope.clear()
+        preRoll.clear()
+        speechWasOn = false
         vad.reset()
         input = openCapture()
     }
@@ -278,6 +309,9 @@ class VadPipeline(initialSampleRate: SampleRate = SampleRate.SAMPLE_RATE_16K) : 
         samples = FloatArray(frameSize * BUFFER_FRAMES)
         frame = FloatArray(frameSize)
         silence = FloatArray(frameSize)
+        preRoll = WaveformScope(windowSamples(MAX_COMPENSATION_MILLIS, sampleRate))
+        backfill = FloatArray(windowSamples(compensationMillis, sampleRate))
+        speechWasOn = false
         carry = FloatArray(frameSize)
         carryLength = 0
         playbackBuffer = AudioBuffer(format, PLAYBACK_CHUNK_FRAMES)
@@ -395,9 +429,21 @@ class VadPipeline(initialSampleRate: SampleRate = SampleRate.SAMPLE_RATE_16K) : 
         val speech = vad.isSpeech(window)
         speechDetected = speech
         inputScope.append(window, frameSize)
+        // The model reports speech only after a few frames of it, so everything
+        // it listened to before this one is already written as silence.
+        if (speech && !speechWasOn) compensate()
         outputScope.append(if (speech) window else silence, frameSize)
+        preRoll.append(window, frameSize)
+        speechWasOn = speech
         processedSamples += frameSize
         if (speech) speechSamples += frameSize
+    }
+
+    /** Copies the audio that precedes the frame that opened the gate. */
+    private fun compensate() {
+        if (backfill.isEmpty()) return
+        preRoll.snapshot(backfill)
+        outputScope.overwriteLatest(backfill)
     }
 
     private fun pumpPlayback() {

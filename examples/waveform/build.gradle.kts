@@ -1,3 +1,5 @@
+@file:OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
+
 import java.io.File
 import java.util.zip.ZipFile
 import org.gradle.internal.os.OperatingSystem
@@ -35,6 +37,20 @@ kotlin {
         }
     }
 
+    // ==================== Wasm (browser) ====================
+    // The same UI and pipeline run in the browser: SDL, imgui and the audio
+    // backend come from their npm glue packages, and the model runs on
+    // onnxruntime-web. Nothing blocks there, so the frame loop is driven from
+    // requestAnimationFrame instead of the blocking loop of the other targets.
+    wasmJs {
+        binaries.executable()
+        browser {
+            commonWebpackConfig {
+                outputFileName = "waveform.js"
+            }
+        }
+    }
+
     // ==================== Android ====================
     // On Android every dependency is used through its JVM API (imgui-kmp and
     // sdl-kmp ship per-ABI JNI libraries in their AARs, audio-io-kmp uses
@@ -65,6 +81,13 @@ kotlin {
             getByName(it).dependsOn(nativeMain)
         }
 
+        // The frame driver blocks on every target off the browser.
+        val blockingMain = create("blockingMain")
+        blockingMain.dependsOn(getByName("commonMain"))
+        listOf("jvmMain", "androidMain", "nativeMain").forEach {
+            getByName(it).dependsOn(blockingMain)
+        }
+
         getByName("commonMain") {
             dependencies {
                 implementation(project(":"))
@@ -74,6 +97,20 @@ kotlin {
                 implementation(libs.imgui.kmp)
                 implementation(libs.sdl.kmp)
                 implementation(libs.audio.io.kmp)
+                implementation(libs.kotlinx.coroutines.core)
+            }
+        }
+
+        getByName("wasmJsMain") {
+            dependencies {
+                implementation(libs.kotlinx.browser)
+
+                // The browser runtimes: the Emscripten SDL/imgui modules, the
+                // Web Audio glue and the model's onnxruntime-web.
+                implementation(npm("@enaium/sdl-kmp", "1.0.14-fixed.3.4.18"))
+                implementation(npm("@enaium/imgui-kmp", "1.0.18-fixed.1.93.1"))
+                implementation(npm("@enaium/audio-io-kmp", "1.1.1"))
+                implementation(npm("onnxruntime-web", "1.31.1"))
             }
         }
     }
@@ -90,44 +127,56 @@ tasks.withType<JavaExec>().configureEach {
     }
 }
 
-// ==================== Native: ship libonnxruntime next to binaries ====================
-// The silero-vad-kmp klib links against -lonnxruntime, so the matching
-// prebuilt shared library has to be on the linker path, and (through the
-// @loader_path / $ORIGIN rpath the klib embeds) next to the produced
-// executable at run time.
+// ==================== Browser assets ====================
+// The Kotlin/Wasm module only carries the bindings: SDL3, Dear ImGui and the
+// Web Audio glue are Emscripten/JS modules the page loads first. Their npm
+// packages are installed by the JS toolchain into the root build directory, so
+// they are copied next to the page that `wasmJsBrowserDevelopmentRun` serves.
+val copyWasmAssets by tasks.registering {
+    description = "Copies the SDL, imgui and audio-io web runtimes next to the page."
+    dependsOn(":kotlinWasmNpmInstall")
+    // The JS toolchain installs the npm dependencies of every project into the
+    // root build directory.
+    val sdlAssets = rootProject.layout.buildDirectory.dir("wasm/node_modules/@enaium/sdl-kmp")
+    val imguiAssets = rootProject.layout.buildDirectory.dir("wasm/node_modules/@enaium/imgui-kmp")
+    val audioAssets = rootProject.layout.buildDirectory.dir("wasm/node_modules/@enaium/audio-io-kmp")
+    val output = layout.buildDirectory.dir("generated/wasmResources")
+    outputs.dir(output)
+    doLast {
+        val dir = output.get().asFile
+        dir.deleteRecursively()
+        dir.mkdirs()
+        listOf(sdlAssets, imguiAssets, audioAssets).forEach { assets ->
+            copy {
+                from(assets)
+                into(dir)
+            }
+        }
+    }
+}
+
+tasks.named<ProcessResources>("wasmJsProcessResources") {
+    dependsOn(copyWasmAssets)
+    from(copyWasmAssets)
+}
+
+// ==================== Native: the Windows runtime library ====================
+// macOS and Linux link the runtime statically (onnxruntime-kmp's cinterop klib
+// embeds it); only Windows ships a DLL, which has to be on the linker path and
+// next to the produced executable.
 val nativeRuntimeLib = mapOf(
-    "macosArm64" to libs.onnxruntime.lib.macosarm64,
-    "macosX64" to libs.onnxruntime.lib.macosx64,
-    "linuxX64" to libs.onnxruntime.lib.linuxx64,
     "mingwX64" to libs.onnxruntime.lib.mingwx64,
-)
-
-/** Versioned file the published artifact carries. */
-val runtimeFile = mapOf(
-    "macosArm64" to "libonnxruntime.1.dylib",
-    "macosX64" to "libonnxruntime.1.23.2.dylib",
-    "linuxX64" to "libonnxruntime.so.1",
-    "mingwX64" to "onnxruntime.dll",
-)
-
-/** Name the linker (and the dynamic loader) looks for. */
-val runtimeLinkerName = mapOf(
-    "macosArm64" to "libonnxruntime.dylib",
-    "macosX64" to "libonnxruntime.dylib",
-    "linuxX64" to "libonnxruntime.so",
-    "mingwX64" to "onnxruntime.dll",
 )
 
 kotlin.targets.withType<KotlinNativeTarget>().configureEach {
     val targetName = name
     val artifact = nativeRuntimeLib[targetName] ?: return@configureEach
-    val file = runtimeFile.getValue(targetName)
-    val linkerName = runtimeLinkerName.getValue(targetName)
+    val file = "onnxruntime.dll"
 
     val libDir = layout.buildDirectory.dir("onnxruntime-lib-$targetName").get().asFile
     val extractTask = tasks.register("extractRuntimeLib_$targetName") {
         group = "onnxruntime"
-        description = "Extracts the $targetName libonnxruntime from the published artifact."
+        description = "Extracts the $targetName onnxruntime.dll from the published artifact."
         outputs.dir(libDir)
         doLast {
             libDir.mkdirs()
@@ -144,11 +193,6 @@ kotlin.targets.withType<KotlinNativeTarget>().configureEach {
                     }
                 }
             }
-            // The linker looks for the unversioned name, which the published
-            // artifact only carries versioned.
-            if (linkerName != file) {
-                File(libDir, file).copyTo(File(libDir, linkerName), overwrite = true)
-            }
         }
     }
 
@@ -157,14 +201,11 @@ kotlin.targets.withType<KotlinNativeTarget>().configureEach {
         linkTaskProvider.get().dependsOn(extractTask)
     }
 
-    // The embedded rpath only finds the shared library next to the binary, so
-    // it is copied there after every (re)link, ahead of the run tasks the
-    // Kotlin plugin registers for each executable (run<Binary><Target>).
     binaries.withType<Executable>().configureEach {
         val binaryName = name
         val copyTask = tasks.register("copyRuntimeLibExec_${targetName}_$binaryName") {
             group = "onnxruntime"
-            description = "Copies libonnxruntime next to the $targetName executable."
+            description = "Copies onnxruntime.dll next to the $targetName executable."
             dependsOn(linkTaskProvider)
             outputs.upToDateWhen { false }
             doLast {

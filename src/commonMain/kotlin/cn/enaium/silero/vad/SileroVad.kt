@@ -23,21 +23,21 @@
 package cn.enaium.silero.vad
 
 import cn.enaium.silero.vad.config.SampleRate
-import cn.enaium.silero.vad.model.getResource
+import cn.enaium.silero.vad.model.Resources
 
 /**
  * @author Enaium
  */
-class SileroVad(
+class SileroVad internal constructor(
+    private val model: SileroVadModel,
     sampleRate: SampleRate,
     minSpeechDurationMs: Int,
     minSilenceDurationMs: Int,
-    private val startThreshold: Float = 0.5f,
+    private val startThreshold: Float,
 ) : AutoCloseable {
 
-    private val model: SileroVadModel
     private val samplingRate: Int = sampleRate.value
-    private val windowSize: Int = if (samplingRate >= 16000) 512 else 256
+    private val windowSize: Int = model.windowSize
 
     private val maxSpeechFramesCount: Int =
         (samplingRate * minSpeechDurationMs / 1000 + windowSize - 1) / windowSize
@@ -52,10 +52,25 @@ class SileroVad(
     private var silenceFramesCount: Int = 0
     private var lastSpeechState: Boolean = false
 
-    init {
-        // The ONNX model is embedded by the cn.rtast.kembeddable plugin.
-        model = SileroVadModel.fromBytes(getResource("silero_vad.onnx").asByteArray(), windowSize)
-    }
+    /**
+     * Opens the detector and its embedded model on the calling thread.
+     *
+     * Available on every target with a blocking runtime (JVM, Android and the
+     * native targets). A browser cannot block, so Kotlin/Wasm uses [create] and
+     * [isSpeechAsync] instead; this constructor fails there.
+     */
+    constructor(
+        sampleRate: SampleRate,
+        minSpeechDurationMs: Int,
+        minSilenceDurationMs: Int,
+        startThreshold: Float = 0.5f,
+    ) : this(
+        model = blockOn { openModel(sampleRate) },
+        sampleRate = sampleRate,
+        minSpeechDurationMs = minSpeechDurationMs,
+        minSilenceDurationMs = minSilenceDurationMs,
+        startThreshold = startThreshold,
+    )
 
     fun reset() {
         model.resetStates()
@@ -67,24 +82,26 @@ class SileroVad(
         lastSpeechState = false
     }
 
-    fun isSpeech(audioData: ByteArray): Boolean {
-        val floatData = FloatArray(audioData.size / 2) { i ->
-            ((audioData[i * 2].toInt() and 0xff) or (audioData[i * 2 + 1].toInt() shl 8)).toShort() / 32767.0f
-        }
-        return isSpeech(floatData)
-    }
+    suspend fun isSpeechAsync(audioData: ByteArray): Boolean = isSpeechAsync(audioData.toFloats())
 
-    fun isSpeech(audioData: ShortArray): Boolean {
-        val floatData = FloatArray(audioData.size) { i ->
-            audioData[i].toInt().toFloat() / 32767.0f
-        }
-        return isSpeech(floatData)
-    }
+    suspend fun isSpeechAsync(audioData: ShortArray): Boolean = isSpeechAsync(audioData.toFloats())
 
-    fun isSpeech(audioData: FloatArray): Boolean {
+    /**
+     * Feeds one model frame (`512` samples at 16 kHz, `256` at 8 kHz) and
+     * reports whether it is speech, with the start/end hysteresis applied.
+     *
+     * The suspending entry point every target supports, including Kotlin/Wasm.
+     */
+    suspend fun isSpeechAsync(audioData: FloatArray): Boolean {
         val speechProb = model.call(arrayOf(audioData), samplingRate)
         return isContinuousSpeech(speechProb >= startThreshold)
     }
+
+    fun isSpeech(audioData: ByteArray): Boolean = blockOn { isSpeechAsync(audioData) }
+
+    fun isSpeech(audioData: ShortArray): Boolean = blockOn { isSpeechAsync(audioData) }
+
+    fun isSpeech(audioData: FloatArray): Boolean = blockOn { isSpeechAsync(audioData) }
 
     private fun isContinuousSpeech(isSpeech: Boolean): Boolean {
         if (isSpeech) {
@@ -111,4 +128,41 @@ class SileroVad(
         reset()
         model.close()
     }
+
+    companion object {
+        /**
+         * Opens a detector without blocking on the caller's thread, which is
+         * what the Kotlin/Wasm targets require (onnxruntime-kmp's web backend
+         * resolves session creation through a promise).
+         */
+        suspend fun create(
+            sampleRate: SampleRate,
+            minSpeechDurationMs: Int,
+            minSilenceDurationMs: Int,
+            startThreshold: Float = 0.5f,
+        ): SileroVad = SileroVad(
+            model = openModel(sampleRate),
+            sampleRate = sampleRate,
+            minSpeechDurationMs = minSpeechDurationMs,
+            minSilenceDurationMs = minSilenceDurationMs,
+            startThreshold = startThreshold,
+        )
+
+        private suspend fun openModel(sampleRate: SampleRate): SileroVadModel {
+            val windowSize = if (sampleRate.value >= 16000) 512 else 256
+            // The model ships inside the library: nothing reads it from a
+            // classpath or a file system, so a null here means the build that
+            // produced this class embedded nothing.
+            val bytes = checkNotNull(Resources.readBytes("silero_vad.onnx")) {
+                "the embedded silero_vad.onnx is missing from this build"
+            }
+            return SileroVadModel(windowSize).apply { open(bytes) }
+        }
+    }
 }
+
+private fun ByteArray.toFloats(): FloatArray = FloatArray(size / 2) { i ->
+    ((this[i * 2].toInt() and 0xff) or (this[i * 2 + 1].toInt() shl 8)).toShort() / 32767.0f
+}
+
+private fun ShortArray.toFloats(): FloatArray = FloatArray(size) { i -> this[i] / 32767.0f }

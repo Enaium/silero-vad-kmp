@@ -35,11 +35,10 @@ import cn.enaium.onnxruntime.toTensor
 /**
  * @author Enaium
  */
-class SileroVadModel internal constructor(modelBytes: ByteArray, private val windowSize: Int) :
-    AutoCloseable {
+class SileroVadModel internal constructor(val windowSize: Int) : AutoCloseable {
 
     private val env: Env = createEnv()
-    private val session: Session
+    private var session: Session? = null
 
     private var state = FloatArray(0)
     private var context = FloatArray(0)
@@ -50,12 +49,13 @@ class SileroVadModel internal constructor(modelBytes: ByteArray, private val win
 
     companion object {
         private val SAMPLE_RATES = listOf(8000, 16000)
-
-        fun fromBytes(modelBytes: ByteArray, windowSize: Int): SileroVadModel =
-            SileroVadModel(modelBytes, windowSize)
     }
 
-    init {
+    /**
+     * Opens the embedded model. Suspending because onnxruntime-kmp creates
+     * sessions through a prompt on its web targets.
+     */
+    suspend fun open(modelBytes: ByteArray) {
         val options = createSessionOptions()
         try {
             options.setInterOpNumThreads(1)
@@ -113,7 +113,8 @@ class SileroVadModel internal constructor(modelBytes: ByteArray, private val win
         return Pair(input, sampleRate)
     }
 
-    fun call(x: Array<FloatArray>, sr: Int): Float {
+    suspend fun call(x: Array<FloatArray>, sr: Int): Float {
+        val session = checkNotNull(session) { "the model is not open" }
         val (validatedX, validatedSr) = validateInput(x, sr)
         val batchSize = validatedX.size
 
@@ -176,7 +177,8 @@ class SileroVadModel internal constructor(modelBytes: ByteArray, private val win
     }
 
     override fun close() {
-        session.close()
+        session?.close()
+        session = null
         env.close()
     }
 }

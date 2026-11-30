@@ -4,14 +4,15 @@ agp = "9.3.0"
 junit = "5.11.0"
 junit-platform = "1.11.0"
 maven-publish = "0.37.0"
-kembeddable = "1.3.10"
-onnxruntime-kmp = "1.0.1"
+onnxruntime-kmp = "1.0.5-fixed.1.31.0"
 androidx-activity = "1.13.0"
 compose-multiplatform = "1.11.1"
 kotlinx-coroutines = "1.10.2"
-imgui-kmp = "1.0.16"
-sdl-kmp = "1.0.13"
-audio-io-kmp = "1.0.0"
+kotlinx-browser = "0.5.0"
+embedresource = "1.0.0"
+imgui-kmp = "1.0.18-fixed.1.93.1"
+sdl-kmp = "1.0.14-fixed.3.4.18"
+audio-io-kmp = "1.1.1"
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
@@ -19,17 +20,14 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
 android-kmp-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 maven-publish = { id = "com.vanniktech.maven.publish", version.ref = "maven-publish" }
-kembeddable = { id = "cn.rtast.kembeddable", version.ref = "kembeddable" }
 compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "compose-multiplatform" }
+embedresource = { id = "cn.enaium.embedresource", version.ref = "embedresource" }
 
 [libraries]
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 junit-jupiter = { group = "org.junit.jupiter", name = "junit-jupiter", version.ref = "junit" }
 junit-platform-launcher = { group = "org.junit.platform", name = "junit-platform-launcher", version.ref = "junit-platform" }
 onnxruntime-kmp = { module = "cn.enaium.onnxruntime:onnxruntime-kmp", version.ref = "onnxruntime-kmp" }
-onnxruntime-lib-macosarm64 = { module = "cn.enaium.onnxruntime:onnxruntime-lib-macosarm64", version.ref = "onnxruntime-kmp" }
-onnxruntime-lib-macosx64 = { module = "cn.enaium.onnxruntime:onnxruntime-lib-macosx64", version.ref = "onnxruntime-kmp" }
-onnxruntime-lib-linuxx64 = { module = "cn.enaium.onnxruntime:onnxruntime-lib-linuxx64", version.ref = "onnxruntime-kmp" }
 onnxruntime-lib-mingwx64 = { module = "cn.enaium.onnxruntime:onnxruntime-lib-mingwx64", version.ref = "onnxruntime-kmp" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 imgui-kmp = { module = "cn.enaium.imgui:imgui-kmp", version.ref = "imgui-kmp" }
@@ -37,3 +35,4 @@ sdl-kmp = { module = "cn.enaium.sdl:sdl-kmp", version.ref = "sdl-kmp" }
 sdl-kmp-android-jvm = { module = "cn.enaium.sdl:sdl-kmp-android-jvm", version.ref = "sdl-kmp" }
 audio-io-kmp = { module = "cn.enaium.audio:audio-io-kmp", version.ref = "audio-io-kmp" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
+kotlinx-browser = { module = "org.jetbrains.kotlinx:kotlinx-browser", version.ref = "kotlinx-browser" }

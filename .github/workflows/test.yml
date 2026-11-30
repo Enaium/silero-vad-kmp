@@ -15,11 +15,9 @@ name: Test
 #   Windows x64    -> publish all klibs to Maven Local, JVM tests, mingwX64
 #                     klib compile
 #
-# The silero-vad-kmp native binding depends on onnxruntime-kmp, whose Maven
-# Central 1.0.0 predates the native tensor-buffer fix (use-after-free), so
-# every job first publishes the fixed onnxruntime-kmp to Maven Local.
-# onnxruntime-kmp signs all its publications unconditionally, so the signing
-# key must be passed through (same as the rnnoise-kmp test workflow).
+# Every dependency, onnxruntime-kmp included, resolves from Maven Central; the
+# signing key is only needed by the jobs that publish this project to Maven
+# Local (their publications are signed unconditionally).
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -50,15 +48,6 @@ jobs:
           ls -la "$RUNNER_TEMP/signing-key.gpg"
           head -c 16 "$RUNNER_TEMP/signing-key.gpg" | od -c | head -2
 
-      - name: Publish onnxruntime-kmp (native fix) to Maven Local
-        run: >
-          git clone --depth 1 https://github.com/Enaium/onnxruntime-kmp.git "$RUNNER_TEMP/onnxruntime-kmp"
-          && cd "$RUNNER_TEMP/onnxruntime-kmp"
-          && ./gradlew --no-daemon --stacktrace
-          -Psigning.keyId="${{ secrets.SIGNING_KEY_ID }}"
-          -Psigning.secretKeyRingFile="${{ runner.temp }}/signing-key.gpg"
-          -Psigning.password="${{ secrets.SIGNING_PASSWORD }}"
-          :onnxruntime-kmp:publishToMavenLocal
 
       - name: Publish all platforms to Maven Local
         run: >
@@ -85,6 +74,7 @@ jobs:
         run: >
           ./gradlew --no-daemon
           :examples:waveform:compileKotlinJvm
+          :examples:waveform:compileKotlinWasmJs
           :examples:waveform:linkDebugExecutableMacosArm64
 
   test-linux:
@@ -111,15 +101,6 @@ jobs:
           ls -la "$RUNNER_TEMP/signing-key.gpg"
           head -c 16 "$RUNNER_TEMP/signing-key.gpg" | od -c | head -2
 
-      - name: Publish onnxruntime-kmp (native fix) to Maven Local
-        run: >
-          git clone --depth 1 https://github.com/Enaium/onnxruntime-kmp.git "$RUNNER_TEMP/onnxruntime-kmp"
-          && cd "$RUNNER_TEMP/onnxruntime-kmp"
-          && ./gradlew --no-daemon --stacktrace
-          -Psigning.keyId="${{ secrets.SIGNING_KEY_ID }}"
-          -Psigning.secretKeyRingFile="${{ runner.temp }}/signing-key.gpg"
-          -Psigning.password="${{ secrets.SIGNING_PASSWORD }}"
-          :onnxruntime-kmp:publishToMavenLocal
 
       - name: Publish all platforms to Maven Local
         run: >
@@ -188,23 +169,7 @@ jobs:
           Get-Item "$env:RUNNER_TEMP\signing-key.gpg" | Select-Object Length
           Format-Hex -Path "$env:RUNNER_TEMP\signing-key.gpg" -Count 16
 
-      - name: Clone onnxruntime-kmp (native fix)
-        shell: pwsh
-        run: |
-          git clone --depth 1 https://github.com/Enaium/onnxruntime-kmp.git "$env:RUNNER_TEMP\onnxruntime-kmp"
 
-      - name: Publish onnxruntime-kmp (native fix) to Maven Local
-        shell: cmd
-        working-directory: ${{ runner.temp }}\onnxruntime-kmp
-        run: >
-          call gradlew.bat --no-daemon --stacktrace
-          -Psigning.keyId="%SIGNING_KEY_ID%"
-          -Psigning.secretKeyRingFile="%RUNNER_TEMP%\signing-key.gpg"
-          -Psigning.password="%SIGNING_PASSWORD%"
-          :onnxruntime-kmp:publishToMavenLocal
-        env:
-          SIGNING_KEY_ID: ${{ secrets.SIGNING_KEY_ID }}
-          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
 
       - name: Publish all platforms to Maven Local
         shell: cmd

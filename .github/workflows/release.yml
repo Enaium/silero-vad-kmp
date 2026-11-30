@@ -14,15 +14,12 @@ name: Publish
 # the per-target klib modules, so all of them must be published before
 # consumers can resolve the artifact.
 #
-# Trigger: run manually via the Actions tab. Version is fixed at 1.0.0
+# Trigger: run manually via the Actions tab. Version is fixed at 1.0.1-fixed.6.3.0
 # (build.gradle.kts).
 #
-# The native binding depends on onnxruntime-kmp, whose Maven Central 1.0.0
-# predates the native tensor-buffer fix, so the fixed onnxruntime-kmp is
-# published to Maven Local first. Before this release is usable by native
-# consumers, onnxruntime-kmp 1.1.0 (with the fix) must be published to Maven
-# Central; until then the published silero-vad-kmp native klibs would link
-# against the buggy binding on consumer machines.
+# The native binding depends on the fixed onnxruntime-kmp release
+# (1.0.5-fixed.1.31.0, Maven Central), so the klibs are linked against a
+# binding with the native tensor-buffer fix.
 #
 # Required repository secrets (Settings -> Secrets and variables -> Actions):
 #   MAVEN_CENTRAL_USERNAME   Sonatype Central Portal user-token username
@@ -56,15 +53,6 @@ jobs:
           ls -la "$RUNNER_TEMP/signing-key.gpg"
           head -c 16 "$RUNNER_TEMP/signing-key.gpg" | od -c | head -2
 
-      - name: Publish onnxruntime-kmp (native fix) to Maven Local
-        run: >
-          git clone --depth 1 https://github.com/Enaium/onnxruntime-kmp.git "$RUNNER_TEMP/onnxruntime-kmp"
-          && cd "$RUNNER_TEMP/onnxruntime-kmp"
-          && ./gradlew --no-daemon --stacktrace
-          -Psigning.keyId="${{ secrets.SIGNING_KEY_ID }}"
-          -Psigning.secretKeyRingFile="${{ runner.temp }}/signing-key.gpg"
-          -Psigning.password="${{ secrets.SIGNING_PASSWORD }}"
-          :onnxruntime-kmp:publishToMavenLocal
 
       - name: Publish metadata, jvm, android and Apple target klibs
         run: >
@@ -106,15 +94,6 @@ jobs:
           ls -la "$RUNNER_TEMP/signing-key.gpg"
           head -c 16 "$RUNNER_TEMP/signing-key.gpg" | od -c | head -2
 
-      - name: Publish onnxruntime-kmp (native fix) to Maven Local
-        run: >
-          git clone --depth 1 https://github.com/Enaium/onnxruntime-kmp.git "$RUNNER_TEMP/onnxruntime-kmp"
-          && cd "$RUNNER_TEMP/onnxruntime-kmp"
-          && ./gradlew --no-daemon --stacktrace
-          -Psigning.keyId="${{ secrets.SIGNING_KEY_ID }}"
-          -Psigning.secretKeyRingFile="${{ runner.temp }}/signing-key.gpg"
-          -Psigning.password="${{ secrets.SIGNING_PASSWORD }}"
-          :onnxruntime-kmp:publishToMavenLocal
 
       - name: Publish linuxX64/mingwX64 klibs
         run: >
@@ -124,6 +103,7 @@ jobs:
           -Psigning.password="${{ secrets.SIGNING_PASSWORD }}"
           publishLinuxX64PublicationToMavenCentralRepository
           publishMingwX64PublicationToMavenCentralRepository
+          publishWasmJsPublicationToMavenCentralRepository
           --continue
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}

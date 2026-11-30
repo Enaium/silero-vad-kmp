@@ -101,6 +101,8 @@ class WaveformWindow(private val pipeline: VadPipeline, private val dpiScale: Fl
     private val compensationIndex =
         IntArray(1) { COMPENSATION_MILLIS.indexOfFirst { it == pipeline.compensationMillis }.coerceAtLeast(0) }
 
+    private val silenceGainDb = FloatArray(1) { pipeline.silenceGainDb }
+
     private var windowMillis = WINDOW_MILLIS[windowIndex[0]]
 
     private var input = FloatArray(windowSamples(windowMillis, pipeline.sampleRate))
@@ -168,11 +170,11 @@ class WaveformWindow(private val pipeline: VadPipeline, private val dpiScale: Fl
         val available = ImGui.getContentRegionAvail().x
         var rowWidth = 0f
 
-        // The row wraps: on a phone the five settings together are wider than
-        // the window, and a dropdown that is cut off at the edge cannot be
-        // operated. Each entry is measured (label + item) before it is placed.
-        fun place(label: String, comboWidth: Float, combo: () -> Unit) {
-            val width = px(comboWidth)
+        // The row wraps: on a phone the settings together are wider than the
+        // window, and a control that is cut off at the edge cannot be operated.
+        // Each entry is measured (label + item) before it is placed.
+        fun place(label: String, itemWidth: Float, item: () -> Unit) {
+            val width = px(itemWidth)
             val needed = (if (rowWidth > 0f) px(ITEM_GAP) else 0f) +
                 ImGui.calcTextSize(label).x + px(ITEM_GAP) + width
             if (rowWidth > 0f && rowWidth + needed > available) {
@@ -185,7 +187,7 @@ class WaveformWindow(private val pipeline: VadPipeline, private val dpiScale: Fl
             ImGui.text(label)
             ImGui.sameLine()
             ImGui.setNextItemWidth(width)
-            combo()
+            item()
         }
 
         place("threshold", 120f) {
@@ -225,6 +227,14 @@ class WaveformWindow(private val pipeline: VadPipeline, private val dpiScale: Fl
                 pipeline.compensationMillis = COMPENSATION_MILLIS[compensationIndex[0]]
             }
         }
+
+        // The gate closes to this level instead of muting: the capture keeps
+        // sounding underneath, attenuated by the slider's value.
+        place("silence", 160f) {
+            if (ImGui.sliderFloat("##silence", silenceGainDb, MIN_SILENCE_DB, MAX_SILENCE_DB, "%.0f dB")) {
+                pipeline.silenceGainDb = silenceGainDb[0]
+            }
+        }
     }
 
     private fun readouts(inputPeak: Float, outputPeak: Float) {
@@ -232,9 +242,11 @@ class WaveformWindow(private val pipeline: VadPipeline, private val dpiScale: Fl
         if (captureError == null) {
             ImGui.text("capture: ${pipeline.deviceName} via ${pipeline.systemName}")
         } else {
-            // A device can be busy right after the microphone is released, and
-            // the retry picks it up as soon as it is free again.
-            ImGui.text("no capture yet, retrying: $captureError")
+            // A device can be busy right after the microphone is released, the
+            // browser resolves the microphone permission asynchronously, and a
+            // stream that stays silent is reopened (see pump()); the message
+            // says which of those is the case until audio arrives.
+            ImGui.text("capture: $captureError")
         }
         if (pipeline.playbackError != null) ImGui.text("no playback: ${pipeline.playbackError}")
 

@@ -1,3 +1,5 @@
+@file:OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
+
 import java.io.File
 import java.util.zip.ZipFile
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -10,11 +12,11 @@ plugins {
     alias(libs.plugins.android.kmp.library)
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.maven.publish)
-    alias(libs.plugins.kembeddable)
+    alias(libs.plugins.embedresource)
 }
 
 group = "cn.enaium"
-version = "1.0.0"
+version = "1.0.1-fixed.6.3.0"
 
 kotlin {
     // ==================== JVM ====================
@@ -42,6 +44,15 @@ kotlin {
         }
     }
 
+    // ==================== Wasm (browser) ====================
+    // onnxruntime-kmp's web backend, the embedded model and the whole API are
+    // plain Kotlin; only the blocking wrappers are missing there, which is why
+    // the web entry points are the suspend ones (SileroVad.create,
+    // isSpeechAsync).
+    wasmJs {
+        browser()
+    }
+
     // ==================== Native (desktop only) ====================
     macosArm64()
     macosX64()
@@ -55,8 +66,25 @@ kotlin {
         getByName("commonMain") {
             dependencies {
                 api(libs.onnxruntime.kmp)
+                // onnxruntime-kmp creates sessions and runs them through suspend
+                // functions (its JS/wasm targets need that); the library keeps a
+                // blocking API and bridges the two calls with runBlocking.
+                implementation(libs.kotlinx.coroutines.core)
             }
         }
+
+        // runBlocking is available everywhere except the browser, so the
+        // blocking wrappers live in one source set shared by those targets.
+        val blockingMain = create("blockingMain")
+        blockingMain.dependsOn(getByName("commonMain"))
+        listOf(
+            "jvmMain",
+            "androidMain",
+            "macosArm64Main",
+            "macosX64Main",
+            "linuxX64Main",
+            "mingwX64Main",
+        ).forEach { getByName(it).dependsOn(blockingMain) }
 
         getByName("commonTest") {
             dependencies {
@@ -73,107 +101,86 @@ kotlin {
     }
 }
 
-// ==================== kembeddable ====================
-kembeddable {
-    resourcePath.apply {
-        add(File("src/commonMain/resource"))
+// ==================== embed-resource ====================
+// The ONNX model is embedded into the Kotlin sources of the library: the
+// plugin compresses everything below src/commonMain/resources, generates the
+// `Resources` facade in this package, and adds the runtime that decodes it, so
+// a consumer never reads the model from a file system, a classpath or a
+// platform bundle - and nothing outside Maven Central is needed to build it.
+embedres {
+    packageName.set("cn.enaium.silero.vad.model")
+    // Uncompressed on purpose: the runtime's pure Kotlin inflater - the one
+    // every target without a platform inflater uses, i.e. Kotlin/Native -
+    // rejects the zlib stream the plugin's compressor produces for a payload
+    // this size once the library is consumed as a klib, with "invalid embedded
+    // resource data: code length repeat without a previous length". The JVM
+    // target never sees it, because it inflates with java.util.zip. Storing the
+    // model as it is skips the inflater everywhere; the klib grows by about
+    // 2 MB of Base64, which a model that is embedded anyway can carry.
+    compression {
+        enabled.set(false)
     }
-    compression = true
-    // Chunks must stay under 48 KB of base64 (65535 bytes) so the generated
-    // string constants fit into Android DEX files.
-    maxSingleFileSize = 32
-    packageName = "cn.enaium.silero.vad.model"
 }
 
-// The generated resource index (base64-sliced model bytes) lives in
-// commonMain, so make sure it is produced before any compilation.
-tasks.matching { it.name.startsWith("compile") }.configureEach {
-    dependsOn("generateResources")
-}
-
-// ==================== Native: ship libonnxruntime next to binaries ====================
-// The klib embeds an @loader_path / $ORIGIN rpath pointing next to the
-// produced binary, so the matching prebuilt libonnxruntime shared library has
-// to be copied beside it at build time.
+// ==================== Native: the Windows runtime library ====================
+// macOS and Linux link the runtime statically - onnxruntime-kmp's cinterop klib
+// embeds it - so those binaries are self-contained. Windows ships a DLL, which
+// has to be on the linker path and, through the rpath the klib embeds, next to
+// the produced binary at run time.
 val nativeRuntimeLib = mapOf(
-    "macosArm64" to libs.onnxruntime.lib.macosarm64,
-    "macosX64" to libs.onnxruntime.lib.macosx64,
-    "linuxX64" to libs.onnxruntime.lib.linuxx64,
     "mingwX64" to libs.onnxruntime.lib.mingwx64,
 )
 
 kotlin.targets.withType<KotlinNativeTarget>().configureEach {
     val targetName = name
-    val runtimeFile = when (targetName) {
-        "macosArm64" -> "libonnxruntime.1.dylib"
-        "macosX64" -> "libonnxruntime.1.23.2.dylib"
-        "linuxX64" -> "libonnxruntime.so.1"
-        "mingwX64" -> "onnxruntime.dll"
-        else -> null
+    val artifact = nativeRuntimeLib[targetName] ?: return@configureEach
+    val runtimeFile = "onnxruntime.dll"
+
+    val libDir = layout.buildDirectory.dir("onnxruntime-lib-$targetName").get().asFile
+    val extractTask = tasks.register("extractRuntimeLib_$targetName") {
+        group = "onnxruntime"
+        description = "Extracts the $targetName onnxruntime.dll from the published artifact."
+        outputs.dir(libDir)
+        doLast {
+            libDir.mkdirs()
+            val libJar = configurations.detachedConfiguration(
+                dependencies.create(artifact.get().toString())
+            ).resolve().single()
+            ZipFile(libJar).use { zip ->
+                val entry = zip.entries().asSequence().first {
+                    !it.isDirectory && it.name.endsWith("/$runtimeFile")
+                }
+                zip.getInputStream(entry).use { input ->
+                    File(libDir, runtimeFile).outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+        }
     }
-    if (runtimeFile != null) {
-        val libDir = layout.buildDirectory.dir("onnxruntime-lib-$targetName").get().asFile
-        val extractTask = tasks.register("extractRuntimeLib_$targetName") {
-            group = "onnxruntime"
-            description = "Extracts the $targetName libonnxruntime from the published artifact."
-            outputs.dir(libDir)
-            doLast {
-                libDir.mkdirs()
-                val libJar = configurations.detachedConfiguration(
-                    dependencies.create(nativeRuntimeLib.getValue(targetName).get().toString())
-                ).resolve().single()
-                ZipFile(libJar).use { zip ->
-                    val entry = zip.entries().asSequence().first {
-                        !it.isDirectory && it.name.endsWith("/$runtimeFile")
-                    }
-                    zip.getInputStream(entry).use { input ->
-                        File(libDir, runtimeFile).outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                }
-                // The linker looks for the unversioned name
-                // (libonnxruntime.dylib / libonnxruntime.so), which the
-                // published jars only carry as versioned/SONAME files.
-                val linkerName = when (targetName) {
-                    "macosArm64", "macosX64" -> "libonnxruntime.dylib"
-                    "linuxX64" -> "libonnxruntime.so"
-                    "mingwX64" -> "onnxruntime.dll"
-                    else -> null
-                }
-                if (linkerName != null && linkerName != runtimeFile) {
-                    File(libDir, runtimeFile).copyTo(File(libDir, linkerName), overwrite = true)
-                }
-            }
-        }
 
-        // The onnxruntime-kmp klib embeds the publisher's (nonexistent on
-        // consumer machines) link path, so point the linker at our extracted
-        // copy explicitly.
-        binaries.withType<NativeBinary>().configureEach {
-            linkerOpts("-L${libDir.absolutePath}", "-lonnxruntime")
-            linkTaskProvider.get().dependsOn(extractTask)
-        }
+    binaries.withType<NativeBinary>().configureEach {
+        linkerOpts("-L${libDir.absolutePath}", "-lonnxruntime")
+        linkTaskProvider.get().dependsOn(extractTask)
+    }
 
-        // Copy the shared library next to the test binary, where the klib's
-        // embedded @loader_path / $ORIGIN rpath finds it at run time.
-        val capitalized = targetName.replaceFirstChar { it.uppercase() }
-        val linkTask = tasks.named<KotlinNativeLink>("linkDebugTest$capitalized")
-        tasks.register("copyRuntimeLib_$targetName") {
-            group = "onnxruntime"
-            description = "Copies libonnxruntime next to the $targetName test binary."
-            dependsOn(linkTask, extractTask)
-            outputs.upToDateWhen { false }
-            doLast {
-                val dest = File(linkTask.get().outputFile.get().parentFile, runtimeFile)
-                dest.delete()
-                File(libDir, runtimeFile).copyTo(dest)
-            }
+    // The DLL has to sit next to the test binary for the loader to find it.
+    val capitalized = targetName.replaceFirstChar { it.uppercase() }
+    val linkTask = tasks.named<KotlinNativeLink>("linkDebugTest$capitalized")
+    tasks.register("copyRuntimeLib_$targetName") {
+        group = "onnxruntime"
+        description = "Copies onnxruntime.dll next to the $targetName test binary."
+        dependsOn(linkTask, extractTask)
+        outputs.upToDateWhen { false }
+        doLast {
+            val dest = File(linkTask.get().outputFile.get().parentFile, runtimeFile)
+            dest.delete()
+            File(libDir, runtimeFile).copyTo(dest)
         }
-        tasks.configureEach {
-            if (name == "${targetName}Test") {
-                dependsOn("copyRuntimeLib_$targetName")
-            }
+    }
+    tasks.configureEach {
+        if (name == "${targetName}Test") {
+            dependsOn("copyRuntimeLib_$targetName")
         }
     }
 }
@@ -193,7 +200,7 @@ mavenPublishing {
     coordinates(
         groupId = "cn.enaium",
         artifactId = "silero-vad-kmp",
-        version = "1.0.0"
+        version = "1.0.1-fixed.6.3.0"
     )
 
     pom {

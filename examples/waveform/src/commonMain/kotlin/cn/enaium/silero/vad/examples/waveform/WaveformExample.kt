@@ -51,15 +51,26 @@ internal expect val windowStartsFullscreen: Boolean
  */
 fun runWaveformExample(frames: Int = Int.MAX_VALUE, dpiScale: Float = 1f): Boolean {
     println("silero-vad-kmp waveform example (frames=$frames, dpiScale=$dpiScale)")
-    val displayed = VadPipeline().use { pipeline ->
-        val window = WaveformWindow(pipeline, dpiScale)
-        ImGuiSdlApp.run("silero-vad-kmp waveform", frames, dpiScale) {
+    val pipeline = VadPipeline()
+    val window = WaveformWindow(pipeline, dpiScale)
+    var started = false
+    try {
+        started = ImGuiSdlApp.run(
+            title = "silero-vad-kmp waveform",
+            frames = frames,
+            dpiScale = dpiScale,
+            // The browser keeps the loop alive after run() returns, so the
+            // pipeline is released with the window instead of with the call.
+            onDone = { pipeline.close() },
+        ) {
             // Pull the capture device and push the playback queue on the
             // render thread, then draw what they produced.
             pipeline.pump()
             window.draw()
         }
+    } finally {
+        if (!started) pipeline.close()
     }
-    println(if (displayed) "done" else "aborted")
-    return displayed
+    println(if (started) "done" else "aborted")
+    return started
 }

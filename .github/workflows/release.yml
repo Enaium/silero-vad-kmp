@@ -2,20 +2,28 @@ name: Publish
 
 "on":
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: >-
+          Which publications to upload. Maven Central rejects a coordinate it
+          already has, so after a half-published run pick only the missing half.
+        type: choice
+        options: [all, macos, linux]
+        default: all
 
 # Publishes every silero-vad-kmp artifact from the runner that can build it.
 # Maven Central coordinates are immutable, so each publication is produced by
 # exactly one runner:
 #
-#   macos-14      -> metadata + jvm + android + macosArm64 + macosX64 klibs
-#   ubuntu-latest -> linuxX64 + mingwX64 klibs
+#   macos-15      -> metadata + jvm + android + macosArm64 + macosX64 klibs
+#   ubuntu-latest -> linuxX64 + mingwX64 + wasmJs klibs
 #
 # The kotlinMultiplatform metadata module (published from macOS) redirects to
 # the per-target klib modules, so all of them must be published before
 # consumers can resolve the artifact.
 #
-# Trigger: run manually via the Actions tab. Version is fixed at 1.0.1-fixed.6.3.0
-# (build.gradle.kts).
+# Trigger: run manually via the Actions tab (or `gh workflow run release.yml
+# -f platforms=macos`). Version is fixed at 1.0.1-fixed.6.3.0 (build.gradle.kts).
 #
 # The native binding depends on the fixed onnxruntime-kmp release
 # (1.0.5-fixed.1.31.0, Maven Central), so the klibs are linked against a
@@ -31,7 +39,8 @@ name: Publish
 jobs:
   publish-macos:
     name: Publish macOS (metadata + jvm + android + Apple klibs)
-    runs-on: macos-14
+    if: inputs.platforms == 'all' || inputs.platforms == 'macos'
+    runs-on: macos-15
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -71,7 +80,8 @@ jobs:
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
 
   publish-linux:
-    name: Publish Linux (linuxX64/mingwX64 klibs)
+    name: Publish Linux (linuxX64/mingwX64/wasmJs klibs)
+    if: inputs.platforms == 'all' || inputs.platforms == 'linux'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
